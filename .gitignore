@@ -1,0 +1,26 @@
+# 凭据与环境
+.env
+*.env
+
+# 登录二维码与 itchat 持久化
+QR*.png
+itchat.pkl
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# 测试临时产物
+tests/_tmp_*/
+*.tmp
+
+# 探针运行日志（webwxnewloginpage_dump.html 作为封禁证据保留）
+*.log
+
+# 调研取证临时下载
+.research-tmp/
+
+# uiautomation 运行日志
+@AutomationLog.txt
+AutomationLog*.txt

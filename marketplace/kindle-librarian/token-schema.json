@@ -1,0 +1,61 @@
+{
+  "title": "连接 Kindle 推书助手",
+  "title_en": "Connect Kindle Push",
+  "description": "填写发件邮箱的 SMTP 信息与 Kindle 个人文档邮箱。授权码不是邮箱登录密码，需在邮箱设置页单独生成；请勿在聊天中发送密钥。",
+  "description_en": "Provide your sender mailbox SMTP credentials and Kindle personal-document address. The auth code is generated in mailbox settings, not your login password. Never send secrets in chat.",
+  "docUrl": "https://mail.126.com/",
+  "docLabel": "如何获取 126 邮箱 SMTP 授权码？",
+  "docLabel_en": "Get the SMTP auth code",
+  "fields": [
+    {
+      "key": "KINDLE_SMTP_USER",
+      "label": "发件邮箱",
+      "label_en": "Sender mailbox",
+      "type": "text",
+      "required": true,
+      "placeholder": "you@126.com",
+      "placeholder_en": "you@126.com",
+      "description": "用于 SMTP 投递的邮箱账号，该邮箱须已加入 Amazon 批准发件人名单。"
+    },
+    {
+      "key": "KINDLE_SMTP_PASSWORD",
+      "label": "SMTP 授权码",
+      "label_en": "SMTP auth code",
+      "type": "password",
+      "required": true,
+      "placeholder": "邮箱设置中生成的 16 位授权码",
+      "placeholder_en": "16-char auth code from mailbox settings",
+      "description": "授权码而非登录密码；仅以环境变量注入本地 stdio 进程，不上传第三方服务器。"
+    },
+    {
+      "key": "KINDLE_ADDRESS",
+      "label": "Kindle 邮箱",
+      "label_en": "Kindle address",
+      "type": "text",
+      "required": true,
+      "placeholder": "you@kindle.com",
+      "placeholder_en": "you@kindle.com",
+      "description": "Amazon 个人文档邮箱（管理-我的设备-内容与设备中查看）。"
+    },
+    {
+      "key": "KINDLE_SMTP_HOST",
+      "label": "SMTP 主机（可选）",
+      "label_en": "SMTP host (optional)",
+      "type": "text",
+      "required": false,
+      "placeholder": "smtp.126.com",
+      "placeholder_en": "smtp.126.com",
+      "description": "留空默认 smtp.126.com；163 邮箱填 smtp.163.com。"
+    },
+    {
+      "key": "KINDLE_SMTP_PORT",
+      "label": "SMTP 端口（可选）",
+      "label_en": "SMTP port (optional)",
+      "type": "text",
+      "required": false,
+      "placeholder": "465",
+      "placeholder_en": "465",
+      "description": "留空默认 465（SSL）。"
+    }
+  ]
+}

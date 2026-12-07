@@ -1,0 +1,19 @@
+{
+  "mcpServers": {
+    "kindle-librarian": {
+      "type": "stdio",
+      "command": "uvx",
+      "args": ["--from", "kindle-librarian", "kindle-librarian-mcp"],
+      "env": {
+        "PYTHONUTF8": "1",
+        "UV_DEFAULT_INDEX": "https://pypi.tuna.tsinghua.edu.cn/simple",
+        "KINDLE_SMTP_USER": "${KINDLE_SMTP_USER}",
+        "KINDLE_SMTP_PASSWORD": "${KINDLE_SMTP_PASSWORD}",
+        "KINDLE_ADDRESS": "${KINDLE_ADDRESS}",
+        "KINDLE_SMTP_HOST": "${KINDLE_SMTP_HOST}",
+        "KINDLE_SMTP_PORT": "${KINDLE_SMTP_PORT}"
+      },
+      "timeout": 120000
+    }
+  }
+}

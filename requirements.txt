@@ -1,0 +1,3 @@
+# 运行时唯一第三方依赖（其余全标准库 + Windows 内置 OCR/WinRT）
+uiautomation==2.0.29
+# 传递依赖 comtypes 由 pip 自动安装

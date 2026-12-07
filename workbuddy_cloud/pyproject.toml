@@ -1,0 +1,29 @@
+# PyPI 包骨架：供 WorkBuddy 连接器市场以 `uvx --from kindle-librarian <script>` 方式分发
+# （对标市场内 zwcad-mcp）。发布前需确认包名未被占用，并在 PyPI 注册账号；本仓库不执行真实发布。
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "kindle-librarian"
+version = "0.1.0"
+description = "Zero-dependency Kindle librarian: search Gutenberg public-domain EPUBs, fetch and validate them, and deliver to a Kindle personal-doc mailbox over SMTP; includes an MCP stdio server."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "kindle-librarian contributors" }]
+keywords = ["mcp", "kindle", "gutenberg", "epub", "workbuddy", "librarian"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+]
+# 零第三方依赖：仅标准库（urllib/smtplib/json/email），契合 uvx 一次性启动
+dependencies = []
+
+[project.scripts]
+kindle-librarian = "librarian:cli_main"
+kindle-librarian-mcp = "mcp_librarian_server:main"
+
+[tool.setuptools]
+py-modules = ["librarian", "mcp_librarian_server"]
