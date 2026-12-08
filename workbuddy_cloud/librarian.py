@@ -135,11 +135,13 @@ def download(epub_url: str, dest: str) -> None:
 
 
 def build_message(user: str, address: str, title: str, path: str) -> EmailMessage:
+    prefix = (os.environ.get("KINDLE_EMAIL_SUBJECT_PREFIX", "").strip()
+              or "kindle-librarian")
     msg = EmailMessage()
     msg["From"] = user
     msg["To"] = address
-    msg["Subject"] = "WeChat-Kindle: %s" % title
-    msg.set_content("Book: %s\nDelivered by workbuddy cloud skill.\n" % title)
+    msg["Subject"] = "%s: %s" % (prefix, title)
+    msg.set_content("Book: %s\nDelivered by kindle-librarian cloud skill.\n" % title)
     with open(path, "rb") as f:
         msg.add_attachment(f.read(), maintype="application",
                            subtype="epub+zip",

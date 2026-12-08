@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import os
 import re
+import urllib.parse
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from typing import Callable
@@ -149,6 +150,38 @@ def search_books(query: str, sources=("gutenberg", "open_library"),
 def first_downloadable(books: list[Book]) -> Book | None:
     """挑出第一本带 EPUB 直链的书。"""
     return next((b for b in books if b.download_url), None)
+
+
+_ACQ_REL = "http://opds-spec.org/acquisition"
+
+
+def resolve_epub_url(book: Book, session=None, timeout: int = 10) -> str:
+    """拉取二级 OPDS（/ebooks/{id}.opds）校验真实 EPUB acquisition 链接。
+
+    实测 feed 的 acquisition 条目含多种格式，优先 noimages EPUB（与约定直链一致），
+    其次任意 application/epub+zip；相对路径按 GUTENBERG_BASE 解析。
+    任何网络/解析异常都回退 Book.download_url 约定直链，不阻断主链路。
+    """
+    fallback = book.download_url or ""
+    opds_url = (book.meta or {}).get("opds_url")
+    if not opds_url:
+        return fallback
+    try:
+        resp = _http_get(opds_url, None, session, timeout)
+        root = ET.fromstring(resp.content)
+    except (SearchError, ET.ParseError):
+        return fallback
+    epub_hrefs: list[str] = []
+    for link in root.iter("{%s}link" % _ATOM_NS["atom"]):
+        if link.get("rel") != _ACQ_REL or link.get("type") != "application/epub+zip":
+            continue
+        href = link.get("href")
+        if href:
+            epub_hrefs.append(urllib.parse.urljoin(GUTENBERG_BASE + "/", href))
+    if not epub_hrefs:
+        return fallback
+    noimages = next((u for u in epub_hrefs if ".epub.noimages" in u), None)
+    return noimages or epub_hrefs[0]
 
 
 def fetch_book(url: str, dest_path: str, session=None, timeout: int = 60,

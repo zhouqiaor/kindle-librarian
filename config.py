@@ -53,6 +53,8 @@ class Config:
     imap_password: str = ""
     imap_folder: str = "INBOX"
     trigger_senders: tuple = ()
+    # 邮件主题前缀：非微信入口语义中立，可用 KINDLE_EMAIL_SUBJECT_PREFIX 覆盖
+    email_subject_prefix: str = "kindle-librarian"
 
     def __post_init__(self):
         if "@kindle.com" not in self.kindle_address:
@@ -107,4 +109,7 @@ def load_config(env: dict | None = None) -> Config:
         imap_password=env.get("KINDLE_IMAP_PASSWORD", "").strip() or password,
         imap_folder=env.get("KINDLE_IMAP_FOLDER", "INBOX").strip(),
         trigger_senders=trigger_senders,
+        email_subject_prefix=env.get(
+            "KINDLE_EMAIL_SUBJECT_PREFIX", "kindle-librarian").strip()
+        or "kindle-librarian",
     )

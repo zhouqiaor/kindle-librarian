@@ -15,8 +15,8 @@ from send import SendError
 def make_config():
     return Config(
         smtp_host="smtp.126.com", smtp_port=465,
-        smtp_user="zhouqiaor@126.com", smtp_password="fake",
-        kindle_address="979551307@kindle.com",
+        smtp_user="sender@example.com", smtp_password="fake",
+        kindle_address="yourname@kindle.com",
         ebook_convert=r"C:\fake\ebook-convert.exe",
     )
 
@@ -55,7 +55,8 @@ class TestPipelineMock(unittest.TestCase):
             return {"to": cfg.kindle_address, "subject": title}
 
         self.deps = dict(searcher=fake_searcher, fetcher=fake_fetcher,
-                         converter=fake_converter, sender=fake_sender)
+                         converter=fake_converter, sender=fake_sender,
+                         resolver=lambda book: book.download_url)
 
     def tearDown(self):
         for f in os.listdir(self.workdir):
@@ -156,6 +157,100 @@ class TestPipelineMock(unittest.TestCase):
         self.assertTrue(result.success)
         self.assertEqual(os.path.basename(result.book_path),
                          "book-unknown.epub")
+
+    def test_resolver_url_is_what_fetcher_receives(self):
+        seen = []
+
+        def resolving_fetcher(url, dest):
+            seen.append(url)
+            with open(dest, "wb") as f:
+                f.write(b"EPUB")
+            return dest
+
+        pipe = self._pipeline(
+            fetcher=resolving_fetcher,
+            resolver=lambda book: "https://x/resolved-1661.epub.noimages")
+        pipe.run("pride")
+        self.assertEqual(seen, ["https://x/resolved-1661.epub.noimages"])
+
+    def test_resolver_failure_falls_back_to_book_url(self):
+        seen = []
+
+        def resolving_fetcher(url, dest):
+            seen.append(url)
+            with open(dest, "wb") as f:
+                f.write(b"EPUB")
+            return dest
+
+        def broken_resolver(book):
+            raise RuntimeError("opds unreachable")
+
+        pipe = self._pipeline(
+            fetcher=resolving_fetcher, resolver=broken_resolver)
+        result = pipe.run("pride")
+        self.assertTrue(result.success)
+        self.assertEqual(seen, [good_book().download_url])
+
+
+class TestPipelineWorkdirLifecycle(unittest.TestCase):
+    """P2：自建临时目录的清理语义（注入的 workdir 归调用方，绝不能删）。"""
+
+    def _deps(self):
+        def fake_searcher(query, session=None, timeout=10):
+            return [good_book()]
+
+        def fake_fetcher(url, dest):
+            with open(dest, "wb") as f:
+                f.write(b"EPUB")
+            return dest
+
+        def fake_sender(cfg, book_path, title):
+            return {"to": cfg.kindle_address, "subject": title}
+
+        return dict(searcher=fake_searcher, fetcher=fake_fetcher,
+                    sender=fake_sender,
+                    resolver=lambda book: book.download_url)
+
+    def test_self_owned_workdir_removed_on_success(self):
+        pipe = BookPipeline(make_config(), **self._deps())
+        workdir = pipe.workdir
+        self.assertTrue(os.path.isdir(workdir))
+        result = pipe.run("pride")
+        self.assertTrue(result.success)
+        self.assertFalse(os.path.exists(workdir))
+
+    def test_self_owned_workdir_kept_on_send_failure(self):
+        def bad_sender(cfg, book_path, title):
+            raise SendError("535 auth")
+
+        deps = self._deps()
+        deps["sender"] = bad_sender
+        pipe = BookPipeline(make_config(), **deps)
+        workdir = pipe.workdir
+        result = pipe.run("pride")
+        self.assertFalse(result.success)
+        self.assertEqual(result.stage, "send")
+        # send 失败保留附件供重试
+        self.assertTrue(os.path.exists(result.book_path))
+        self.assertTrue(os.path.isdir(workdir))
+
+    def test_injected_workdir_is_never_removed(self):
+        injected = os.path.join(os.path.dirname(__file__), "_tmp_injected_wd")
+        os.makedirs(injected, exist_ok=True)
+        marker = os.path.join(injected, "keep.me")
+        with open(marker, "wb") as f:
+            f.write(b"x")
+        try:
+            pipe = BookPipeline(make_config(), workdir=injected,
+                                **self._deps())
+            result = pipe.run("pride")
+            self.assertTrue(result.success)
+            self.assertTrue(os.path.isdir(injected))
+            self.assertTrue(os.path.exists(marker))  # 调用方目录原样保留
+        finally:
+            for f in os.listdir(injected):
+                os.remove(os.path.join(injected, f))
+            os.rmdir(injected)
 
 
 if __name__ == "__main__":

@@ -62,6 +62,15 @@ class TestConfig(unittest.TestCase):
         self.assertEqual(cfg.ebook_convert, r"C:\fake\ebook-convert.exe")
         self.assertEqual(cfg.search_timeout, 3)
 
+    def test_subject_prefix_default_and_override(self):
+        self.assertEqual(load_config(base_env()).email_subject_prefix,
+                         "kindle-librarian")
+        cfg = load_config(base_env(KINDLE_EMAIL_SUBJECT_PREFIX="my-lib"))
+        self.assertEqual(cfg.email_subject_prefix, "my-lib")
+        # 空值回退默认，避免主题出现孤立冒号
+        cfg_blank = load_config(base_env(KINDLE_EMAIL_SUBJECT_PREFIX="  "))
+        self.assertEqual(cfg_blank.email_subject_prefix, "kindle-librarian")
+
     def test_no_hardcoded_secret_in_source(self):
         """红线护栏（AGENTS.md：禁止硬编码 token/key）。
 

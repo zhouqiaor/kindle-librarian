@@ -62,7 +62,15 @@ class TestSend(unittest.TestCase):
         msg = build_message(cfg, self.epub, "Test Title")
         self.assertEqual(msg["From"], "sender@example.com")
         self.assertEqual(msg["To"], "yourname@kindle.com")
-        self.assertIn("Test Title", msg["Subject"])
+        self.assertEqual(msg["Subject"], "kindle-librarian: Test Title")
+        self.assertNotIn("WeChat", msg["Subject"])
+
+    def test_subject_prefix_configurable(self):
+        import dataclasses
+        cfg = dataclasses.replace(make_config(),
+                                  email_subject_prefix="my-shelf")
+        msg = build_message(cfg, self.epub, "T")
+        self.assertEqual(msg["Subject"], "my-shelf: T")
         attachments = [p for p in msg.iter_attachments()]
         self.assertEqual(len(attachments), 1)
         part = attachments[0]

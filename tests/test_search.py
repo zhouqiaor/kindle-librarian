@@ -7,8 +7,9 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import requests
 from search import (SearchError, fetch_book, first_downloadable,
-                    search_books, search_gutenberg, search_open_library)
-from search import Book
+                    resolve_epub_url, search_books, search_gutenberg,
+                    search_open_library)
+from search import Book, GUTENBERG_BASE
 
 
 class FakeResponse:
@@ -176,6 +177,72 @@ class TestSearchMock(unittest.TestCase):
         session = FakeSession(FailingResponse())
         with self.assertRaises(SearchError):
             search_gutenberg("x", session=session)
+
+
+OPDS_ACQ_SAMPLE = b"""<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <entry>
+    <title>Sherlock Holmes</title>
+    <link type="application/x-mobipocket-ebook"
+          rel="http://opds-spec.org/acquisition"
+          href="https://www.gutenberg.org/ebooks/1661.kindle.noimages"/>
+    <link type="application/epub+zip"
+          rel="http://opds-spec.org/acquisition"
+          title="EPUB3 (images)"
+          href="https://www.gutenberg.org/ebooks/1661.epub3.images"/>
+    <link type="application/epub+zip"
+          rel="http://opds-spec.org/acquisition"
+          title="EPUB (no images)"
+          href="https://www.gutenberg.org/ebooks/1661.epub.noimages"/>
+  </entry>
+</feed>"""
+
+
+class TestResolveEpubUrl(unittest.TestCase):
+
+    def _book(self):
+        return Book("Sherlock", "Doyle", "gutenberg",
+                    GUTENBERG_BASE + "/ebooks/1661.epub.noimages",
+                    {"id": 1661,
+                     "opds_url": GUTENBERG_BASE + "/ebooks/1661.opds"})
+
+    def test_prefers_noimages_acquisition_link(self):
+        session = FakeSession(FakeResponse(content=OPDS_ACQ_SAMPLE))
+        url = resolve_epub_url(self._book(), session=session)
+        self.assertEqual(url,
+                         "https://www.gutenberg.org/ebooks/1661.epub.noimages")
+
+    def test_relative_href_resolved_against_base(self):
+        xml = OPDS_ACQ_SAMPLE.replace(
+            b"https://www.gutenberg.org/ebooks/1661.epub.noimages",
+            b"/ebooks/1661.epub.noimages")
+        session = FakeSession(FakeResponse(content=xml))
+        url = resolve_epub_url(self._book(), session=session)
+        self.assertEqual(url,
+                         GUTENBERG_BASE + "/ebooks/1661.epub.noimages")
+
+    def test_network_failure_falls_back_to_constructed_url(self):
+        session = FakeSession(FailingResponse())
+        book = self._book()
+        self.assertEqual(resolve_epub_url(book, session=session),
+                         book.download_url)
+
+    def test_book_without_opds_url_returns_download_url_directly(self):
+        book = Book("X", "Y", "gutenberg", "https://x/a.epub")
+        self.assertEqual(resolve_epub_url(book, session=FakeSession(None)),
+                         "https://x/a.epub")
+
+    def test_no_epub_acquisition_falls_back(self):
+        xml = b"""<?xml version="1.0"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <entry><link type="application/x-mobipocket-ebook"
+    rel="http://opds-spec.org/acquisition"
+    href="https://www.gutenberg.org/ebooks/1661.kindle.noimages"/></entry>
+</feed>"""
+        session = FakeSession(FakeResponse(content=xml))
+        book = self._book()
+        self.assertEqual(resolve_epub_url(book, session=session),
+                         book.download_url)
 
 
 @unittest.skipUnless(os.environ.get("RUN_LIVE_TESTS") == "1",

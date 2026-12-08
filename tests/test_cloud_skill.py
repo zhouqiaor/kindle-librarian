@@ -109,7 +109,7 @@ class TestCloudHelpers(unittest.TestCase):
             msg = cloud.build_message("me@126.com", "me@kindle.com",
                                       "Sherlock", path)
         self.assertEqual(msg["To"], "me@kindle.com")
-        self.assertEqual(msg["Subject"], "WeChat-Kindle: Sherlock")
+        self.assertEqual(msg["Subject"], "kindle-librarian: Sherlock")
         part = list(msg.iter_attachments())[0]
         self.assertEqual(part.get_content_type(), "application/epub+zip")
 

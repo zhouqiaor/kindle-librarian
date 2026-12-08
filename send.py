@@ -28,9 +28,10 @@ def build_message(config: Config, book_path: str, title: str) -> EmailMessage:
     msg = EmailMessage()
     msg["From"] = config.smtp_user
     msg["To"] = config.kindle_address
-    msg["Subject"] = "WeChat-Kindle: %s" % title
+    prefix = getattr(config, "email_subject_prefix", "kindle-librarian")
+    msg["Subject"] = "%s: %s" % (prefix, title)
     msg.set_content(
-        "Book: %s\nDelivered by kindle-librarian bot.\n" % title)
+        "Book: %s\nDelivered by kindle-librarian.\n" % title)
 
     # 本机 mimetypes 对 .epub 可能只给 application/epub，归一到标准 MIME
     if os.path.splitext(book_path)[1].lower() == ".epub":

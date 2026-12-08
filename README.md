@@ -39,10 +39,10 @@ Calibre 转换降级为可选能力（`BookPipeline(convert_book=True)`），默
 | 文件 | 职责 |
 |---|---|
 | `config.py` | 环境变量/`.env` 加载、Calibre 路径探测 |
-| `search.py` | Gutenberg 两级 OPDS 解析、Open Library、EPUB 下载 |
+| `search.py` | Gutenberg 两级 OPDS 解析、二级 acquisition 链接校验（`resolve_epub_url`，失败回退约定直链）、Open Library、EPUB 流式下载（40MB 上限，超限删半成品） |
 | `convert.py` | 可选：Calibre epub→mobi（默认链路不调用） |
-| `send.py` | 邮件构造与 SMTP 投递（EPUB MIME 归一 `application/epub+zip`） |
-| `pipeline.py` | 三/四阶段编排、失败隔离、send 失败保留附件可重试 |
+| `send.py` | 邮件构造与 SMTP 投递（EPUB MIME 归一 `application/epub+zip`，主题前缀可配置） |
+| `pipeline.py` | 三/四阶段编排、失败隔离、send 失败保留附件可重试、自建临时目录用完即清（注入的 workdir 归调用方，绝不删除） |
 | `wx_uia.py` | 微信 4.x UIA+OCR 适配器：会话打开/TSV 解析/行聚合/左右判定/粘贴发送 |
 | `ocr_capture.ps1` | GDI 抓屏 + 2x 放大 + WinRT OCR，输出词级 TSV（屏幕绝对坐标） |
 | `capture_window.ps1` / `ocr_image.ps1` | 诊断备用：PrintWindow 抓 HWND、对已有图片 OCR |
@@ -53,7 +53,7 @@ Calibre 转换降级为可选能力（`BookPipeline(convert_book=True)`），默
 | `workbuddy_cloud/` | 入口④：云端 Skill 包（`SKILL.md` + `librarian.py` + `mcp_librarian_server.py`），单文件仅标准库、无微信无本机依赖、密钥走 secrets；CLI 支持 `--search-only` 只查不发，MCP 暴露 `search_books` / `deliver_book_to_kindle` 双工具 |
 | `e2e_live.py` | 真机 E2E 驱动：注入书名→全链路→校验微信回复（150s 超时） |
 
-## 测试门禁（三级，当前 138 通过 / 4 跳过，共 142 测试全绿）
+## 测试门禁（三级，当前 150 通过 / 4 跳过，共 154 测试全绿）
 
 ```bash
 # 1. 默认：纯 mock，零网络零外部依赖
@@ -104,8 +104,8 @@ python -X utf8 mcp_server.py --selftest   # 协议握手自检，不联网不发
 
 ```json
 "wechat-kindle": {
-  "command": "C:/Users/georgeslark/.workbuddy/binaries/python/versions/3.13.12/python.exe",
-  "args": ["C:/Code/Wideawake/projects/wechat-kindle/mcp_server.py"]
+  "command": "C:/Users/<you>/.workbuddy/binaries/python/versions/3.13.12/python.exe",
+  "args": ["C:/path/to/kindle-librarian/mcp_server.py"]
 }
 ```
 
@@ -117,6 +117,7 @@ python -X utf8 mcp_server.py --selftest   # 协议握手自检，不联网不发
 |---|---|
 | `KINDLE_SMTP_USER` / `KINDLE_SMTP_PASSWORD` | 126 邮箱与**授权码**（非登录密码） |
 | `KINDLE_ADDRESS` | `xxx@kindle.com`，发件人须在 Amazon 批准名单 |
+| `KINDLE_EMAIL_SUBJECT_PREFIX` | 可选：邮件主题前缀，最终主题为「前缀: 书名」，留空回退默认 `kindle-librarian` |
 | `WX_TARGET_CHAT` / `WX_POLL_INTERVAL` | 仅入口①：监听会话名（默认文件传输助手）/ 轮询秒数（默认 5） |
 | `KINDLE_IMAP_*` / `KINDLE_TRIGGER_SENDERS` | 仅入口②：缺省从 SMTP 派生，白名单缺省只信任自己 |
 | `KINDLE_IMAP_POLL_INTERVAL` | 仅入口②：轮询秒数，默认 30 |
@@ -186,6 +187,9 @@ Gutenberg 443 出口，投递还需 SMTP 465 出口。云端能力限制（是�
 
 - Gutenberg 搜索 OPDS 为两级目录：一级只给 `/ebooks/{id}.opds` 子目录链接，
   EPUB 稳定直链构造 `/ebooks/{id}.epub.noimages`（HEAD 200 已验）；
+  流水线下载前先经 `resolve_epub_url` 拉取二级 feed、从
+  `rel="http://opds-spec.org/acquisition"` 条目中核验真实 EPUB 链接（优先 noimages），
+  网络/解析故障静默回退约定直链，离线 mock 与旧行为不受影响；
   一级无作者字段，author 落 `Unknown`。
 - 内容范围：Gutenberg 仅公有领域（英文为主）；中文/版权书源未接入
   （影子图书馆生态有合规冲突，见 docs/research/2026-12-06-ebook-kindle-industry-tools.md）。
@@ -211,6 +215,11 @@ Gutenberg 443 出口，投递还需 SMTP 465 出口。云端能力限制（是�
 - [x] 入口④云端 Skill：`workbuddy_cloud/` 单文件零依赖，10 条离线测试 + **真机推书 PASS**
   （sherlock holmes → The Adventures of Sherlock Holmes → Kindle，退出码 0；
   Gutenberg 间歇 SSL EOF 已加 3 次退避重试修复）
+- [x] 外部验证轮次 P1/P2 全部闭环（2026-12-08）：下载 40MB 硬上限并清理半成品、
+  纯符号书名回退 `book-<id>` 安全文件名、平台无关的微信拉起测试（临时 exe 注入，
+  不用 skipIf 保覆盖）；自建临时目录全路径清理（send 失败保留附件可重试，
+  注入 workdir 绝不删除）、二级 OPDS acquisition 链接核验、主题前缀
+  `KINDLE_EMAIL_SUBJECT_PREFIX` 去微信化；门禁增至 154 测试（150 通过 / 4 跳过）
 - [ ] 云端 Skill 上传到 WorkBuddy 云端会话验证（脚本执行体已本地真机推书验证通过）
 - [ ] 市场上架：PyPI 发包 + 连接器提交（骨架在 `marketplace/kindle-librarian/`，清单见 PUBLISHING.md）
 - [ ] 最终人工确认：手机端给文件传输助手发书名（左侧入站气泡路径，与注入测试同构）
