@@ -1,56 +1,95 @@
-# WorkBuddy 连接器上架准备清单（kindle-librarian）
+# WorkBuddy 市场上架清单（kindle-librarian）
 
-> 证据来源：本机 `~/.workbuddy/connectors-marketplace/connectors/` 已下载的官方市场包
-> （632 连接器，2026-12 取证）+ app.asar 内文件名与校验逻辑字符串。未在官方开发者门户
-> 实测的条目显式标注「待确认」，不臆造流程。
+> 2026-12-08 基于开放平台官方文档（open.workbuddy.cn/docs）与 5.12.3 客户端取证更新。
+> 本机市场缓存取证：`~/.workbuddy/connectors-marketplace/`（531 连接器，stdio/uvx 先例 zwcad-mcp）。
 
-## 1. 已取证的包结构（本目录已按此组织）
+## 0. 平台事实（已验证）
+
+- 开放平台 https://open.workbuddy.cn ，腾讯云主体；**独立开发者可入驻**，
+  个人认证材料 = 大陆二代身份证 + 实名手机号 + 邮箱 + 人脸核验（一个身份证全平台一个个人主体）。
+- 个人主体可选「工具 → 信息查询 / 办公」类目，无额外资质要求。
+- 流程：注册 → 资质认证 → 创建业务类型 → 完善信息与能力配置 → 提交审核 → 通过后手动发布 → 版本维护。
+- 支持免费与付费资产（付费仅技能/专家，微信签约、30 天后可提现、7 天无理由退款）；本项目首版走免费。
+- 联系：openworkbuddy@tencent.com；技能 zip 解析失败可邮件或加首页社群。
+- 平台提供免费批量评测（10 次/日，四维打分），提交前可自测，评测结果不作发布依据。
+
+## 1. 两条上架路径
+
+| 维度 | 路径 A：专家 Skill（推荐首发） | 路径 B：Connector（MCP + Skill） |
+|---|---|---|
+| 运行形态 | 云端/本地 skill，Bash 调 `scripts/librarian.py` | stdio MCP，`uvx --from kindle-librarian kindle-librarian-mcp` |
+| 前置依赖 | 无 PyPI、无公网服务 | 必须先发 PyPI（包名 kindle-librarian 实测空闲） |
+| 提交物 | skill 目录 zip（SKILL.md + scripts/） | connector 目录（meta + mcp.json + icon + 可选 skill） |
+| 凭据 | 云端 secrets / .env | token-schema 表单，`${VAR}` 注入 env |
+| 审核门槛 | 结构解析 + 内容审核 | 同上，且 token 模式要求 minWorkbuddyVersion ≥ 4.23.0 |
+
+## 2. 路径 A：技能市场材料清单
+
+官方结构（/docs/skill）：
 
 ```
 kindle-librarian/
-├── mcp.json            # 连接器声明：stdio + uvx --from + ${ENV} 占位
-├── token-schema.json   # 凭据表单（password 字段、docUrl 获取指引）
-├── skills/
-│   └── kindle-librarian/
-│       └── SKILL.md    # 触发词与行为约定（市场包可携带 skill，aholo-lux3d 先例）
-└── PUBLISHING.md       # 本文件
+├── SKILL.md          # 必须：YAML frontmatter + Markdown
+├── scripts/
+│   ├── librarian.py
+│   └── mcp_librarian_server.py
+└── references/       # 可选
 ```
 
-- **stdio + Python 分发有官方先例**：`zwcad-mcp/mcp.json` 即 `command: "uvx", args: ["zwcad-mcp"]`，
-  并带 `UV_DEFAULT_INDEX` 清华镜像 env；本包同构，因发行包名与 console-script 不同名，
-  args 用显式 `["--from", "kindle-librarian", "kindle-librarian-mcp"]`。
-- **凭据注入有官方先例**：`amazingdata-mcp/mcp.json` 用 `"AD_PASSWORD": "${AD_PASSWORD}"`，
-  占位变量由 `token-schema.json` 的 fields 表单收集；password 类型字段不明文回显。
-- 市场内 stdio 型仅 20/632，主流是 streamableHttp；stdio 包审核可能更关注命令可信度
-  （uvx 拉取的 PyPI 包名所有权即信任根）——**待确认**审核口径。
+SKILL.md frontmatter 必填：`name` / `display_name` / `display_name_en` /
+`description` / `description_zh` / `description_en` / `version` / `author`；
+建议补 `examples_zh` / `examples_en` 与 `allowed-tools`。
 
-## 2. 发布前置（按依赖顺序）
+提交前必做：
 
-1. **PyPI 发包**：`workbuddy_cloud/` 已具备 `pyproject.toml`（零依赖；console-script
-   `kindle-librarian` 与 `kindle-librarian-mcp`）。2026-12-07 已核验
-   `kindle-librarian` 在 PyPI 404（未占用）、GitHub 同名仓为 0。待办：
-   - 补 LICENSE 文件（pyproject 已声明 MIT）；
-   - `python -m build` + twine 上传；标签化版本，市场包 args 可钉版本 `==x.y.z`。
-2. **图标**：市场包同级有 `icons/` 目录约定；本包缺图标，需补（**待确认**尺寸/格式要求）。
-3. **顶层清单**：app.asar 字符串显示市场根有 `marketplace.json` / `plugin.json`，
-   但本机缓存是按连接器展开后的产物，提交门户生成还是作者自填——**待确认**。
-4. **提交门户与资质**：连接器市场当前条目均为企业主体；个人开发者能否提交、
-   是否需要实名/企业认证——**待确认**，需登录 WorkBuddy 开发者后台核实。
-5. **命名与商标**：展示名建议「Kindle 公版书馆员」，描述中避免把微信/Amazon 商标
-   写成本品归属；Amazon 批准发件人名单是用户侧前置，文档里说明。
+- [ ] 补全 frontmatter（现仓内 SKILL.md 只有 name/description）
+- [ ] 清洗本机绝对路径与 `~/.workbuddy` 路径，改相对调用 `python scripts/librarian.py`
+- [ ] 正文不含任何真实凭据/邮箱（静态扫描测试持续兜底）
+- [ ] zip 根目录即 skill 目录，不套外层文件夹
+- [ ] 云端会话实测：Python 3 可用、Gutenberg 443 与 SMTP 465 出站放行、secrets 注入成功
 
-## 3. 合规自查（审核与长期风险）
+## 3. 路径 B：连接器市场材料清单
 
-- [x] 书源仅 Gutenberg 公有领域；无影子图书馆、无版权书源（与项目既有裁决一致）
-- [x] 零第三方依赖、零遥测端点；凭据只经用户表单注入本地 stdio 进程
-- [x] 无任何硬编码密钥；静态扫描门禁（tests/test_config.py）持续兜底
-- [x] 失败可解释：退出码 0/2/3/4 + 中文阶段信息；查询与投递工具分离，查询不要凭据
-- [ ] 隐私政策/数据处理说明（市场若要求提交材料，**待确认**模板）
-- [ ] 可用性：uvx 首次拉包在国内网络的耗时（zwcad 先例用清华镜像，已随附）
+官方结构（/docs/connector）：
 
-## 4. 不依赖上架的当下用法
+```
+kindle-librarian/
+├── connector-meta.json   # 必须：在线工具 https://open.workbuddy.cn/tools/connector-meta 导出
+├── mcp.json              # 必须：仅一个 server；本仓已就绪（uvx + ${VAR} + 清华镜像）
+├── icon.svg 或 icon.png  # 必须：暂缺，需制作
+├── token-schema.json    # token 模式必须；本仓已就绪（title/description/fields/password/docUrl）
+└── skills/kindle-librarian/SKILL.md
+```
 
-- 本机自用：`~/.workbuddy/skills/kindle-librarian/` 已安装 prompt 型技能（2026-12-07）；
-- 云端会话：上传 `workbuddy_cloud/` 两个 py 文件 + 配 secrets 即可运行，无需市场审核；
-- 任何 MCP 客户端：PyPI 发布后 `uvx --from kindle-librarian kindle-librarian-mcp`，
-  或当下直接 `python mcp_librarian_server.py`。
+差距与动作：
+
+- [ ] **connector-meta.json 缺失**：source=kindle-librarian（kebab-case 全局唯一），
+  含 name_zh/name_en、description_zh/en、examples_zh/en、`auth_mode: "token"`、
+  `minWorkbuddyVersion: "4.23.0"`（token+token-schema 全套特性的最低版本）
+- [ ] **图标缺失**：icon.svg 优先，市场缓存按 id 命名（531 个图标，png/svg 混合）
+- [ ] **PyPI 未发布**：本仓 `workbuddy_cloud/` 已可 `python -m build`，
+  sdist/wheel 实测通过、干净 venv 安装通过、LICENSE 随包（PEP 639）；
+  剩余为账号动作：PyPI 注册 + API token + `twine upload dist/*`
+- [ ] 用真实凭据验证 MCP Server 连接与工具调用（审核清单强制项；本机真机推书已 PASS，提交前再取证一次）
+- [ ] 审核通过后转「待发布」，需手动点发布才上架；更新改文件并递增 version 重新提审
+
+规则红线：一个 Connector 只能选一种接入方案；mcp.json 仅读第一个 server；
+stdio 的凭据注入写 env，每个 `${VAR}` 必须在 token-schema 的 fields[].key 有对应项；
+任何文件不得写真实 Token/密钥。
+
+## 4. 合规自查
+
+- [x] 书源仅 Gutenberg 公有领域；无影子图书馆、无版权书源
+- [x] 零第三方依赖、零遥测；凭据只经表单/secrets 注入，不进文件不进对话
+- [x] 失败可解释：退出码 0/2/3/4 + 中文阶段信息；查询工具不要凭据，与投递工具分离
+- [x] 硬编码密钥静态扫描门禁（tests/test_config.py）
+- [ ] 商标措辞：展示名/描述不把 Amazon/Kindle/微信写成本品归属；
+  Amazon 批准发件人名单作为用户侧前置说明
+- [ ] 开发者服务协议/隐私/数据处理三份平台文件在提交账号内确认（open.workbuddy.cn/docs/developer-agreement）
+
+## 5. 不依赖上架的当下用法
+
+- 本机自用：`~/.workbuddy/skills/kindle-librarian/` 热索引技能（已验证 user_invocable=1）
+- 云端会话：上传 workbuddy_cloud 两个 py 文件 + 配 secrets 即可运行
+- 任意 MCP 客户端：PyPI 发布后 `uvx --from kindle-librarian kindle-librarian-mcp`，
+  当下可直接 `python mcp_librarian_server.py`
