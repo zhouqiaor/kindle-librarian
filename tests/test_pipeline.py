@@ -15,8 +15,8 @@ from send import SendError
 def make_config():
     return Config(
         smtp_host="smtp.126.com", smtp_port=465,
-        smtp_user="sender@example.com", smtp_password="fake",
-        kindle_address="yourname@kindle.com",
+        smtp_user="zhouqiaor@126.com", smtp_password="fake",
+        kindle_address="979551307@kindle.com",
         ebook_convert=r"C:\fake\ebook-convert.exe",
     )
 
@@ -139,6 +139,23 @@ class TestPipelineMock(unittest.TestCase):
         self.assertTrue(result.success)
         # 文件名里不应残留路径分隔符
         self.assertNotIn("/", os.path.basename(result.book_path))
+
+    def test_symbol_only_title_falls_back_to_book_id(self):
+        symbol = Book("???", "X", "gutenberg", "https://x/a.epub",
+                      meta={"id": 2701})
+        result = self._pipeline(
+            searcher=lambda query, **k: [symbol]).run("symbols")
+        self.assertTrue(result.success)
+        self.assertEqual(os.path.basename(result.book_path),
+                         "book-2701.epub")
+
+    def test_symbol_only_title_without_id_uses_unknown_fallback(self):
+        symbol = Book("***", "X", "gutenberg", "https://x/a.epub")
+        result = self._pipeline(
+            searcher=lambda query, **k: [symbol]).run("symbols")
+        self.assertTrue(result.success)
+        self.assertEqual(os.path.basename(result.book_path),
+                         "book-unknown.epub")
 
 
 if __name__ == "__main__":

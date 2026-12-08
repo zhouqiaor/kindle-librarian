@@ -21,6 +21,8 @@ import requests
 GUTENBERG_BASE = "https://www.gutenberg.org"
 GUTENBERG_OPDS_URL = GUTENBERG_BASE + "/ebooks/search.opds/"
 OPENLIBRARY_URL = "https://openlibrary.org/search.json"
+# 与 workbuddy_cloud/librarian.py 的 MAX_BYTES 对齐：防止异常大文件撑爆磁盘/沙箱
+MAX_DOWNLOAD_BYTES = 40 * 1024 * 1024
 
 _ATOM_NS = {"atom": "http://www.w3.org/2005/Atom"}
 _BOOK_OPDS_RE = re.compile(r"/ebooks/(\d+)\.opds")
@@ -149,18 +151,31 @@ def first_downloadable(books: list[Book]) -> Book | None:
     return next((b for b in books if b.download_url), None)
 
 
-def fetch_book(url: str, dest_path: str, session=None, timeout: int = 60) -> str:
-    """下载 EPUB 到 dest_path，校验非空，返回路径。"""
+def fetch_book(url: str, dest_path: str, session=None, timeout: int = 60,
+               max_bytes: int = MAX_DOWNLOAD_BYTES) -> str:
+    """下载 EPUB 到 dest_path，校验非空与大小上限，返回路径。"""
     session = session or requests
     try:
         resp = session.get(url, timeout=timeout, stream=True)
         resp.raise_for_status()
     except requests.RequestException as exc:
         raise SearchError("下载失败 %s: %r" % (url, exc)) from exc
-    with open(dest_path, "wb") as f:
-        for chunk in resp.iter_content(chunk_size=65536):
-            if chunk:
+    total = 0
+    try:
+        with open(dest_path, "wb") as f:
+            for chunk in resp.iter_content(chunk_size=65536):
+                if not chunk:
+                    continue
+                total += len(chunk)
+                if total > max_bytes:
+                    raise SearchError(
+                        "下载超过大小上限 %d 字节: %s" % (max_bytes, url))
                 f.write(chunk)
+    except SearchError:
+        # 超限不留半成品文件
+        if os.path.exists(dest_path):
+            os.remove(dest_path)
+        raise
     if os.path.getsize(dest_path) == 0:
         raise SearchError("下载产物为空: %s" % dest_path)
     return dest_path

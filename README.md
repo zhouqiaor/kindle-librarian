@@ -1,7 +1,7 @@
-# kindle-librarian：查书 → 获取 → 推 Kindle 的全自动馆员
+# wechat-kindle 查书推 Kindle 助手
 
-发关键词 → 搜索公版电子书资源 → 下载校验 → 邮件直推 EPUB 到 Kindle。
-本机原生运行（Windows 11 + Python 3.13），**不使用 Docker**。四个并列入口共用同一条 BookPipeline：
+发关键词 → 搜电子书 → 邮件直推 EPUB 到 Kindle。
+本机原生运行（Windows 11 + Python 3.13），**不使用 Docker**。三个并列入口共用同一条 BookPipeline：
 
 | 入口 | 触发方式 | 需要微信 | 模块 |
 |---|---|---|---|
@@ -53,7 +53,7 @@ Calibre 转换降级为可选能力（`BookPipeline(convert_book=True)`），默
 | `workbuddy_cloud/` | 入口④：云端 Skill 包（`SKILL.md` + `librarian.py` + `mcp_librarian_server.py`），单文件仅标准库、无微信无本机依赖、密钥走 secrets；CLI 支持 `--search-only` 只查不发，MCP 暴露 `search_books` / `deliver_book_to_kindle` 双工具 |
 | `e2e_live.py` | 真机 E2E 驱动：注入书名→全链路→校验微信回复（150s 超时） |
 
-## 测试门禁（三级，当前 135 通过 / 4 跳过，共 139 测试全绿）
+## 测试门禁（三级，当前 138 通过 / 4 跳过，共 142 测试全绿）
 
 ```bash
 # 1. 默认：纯 mock，零网络零外部依赖
@@ -100,12 +100,12 @@ python -X utf8 mcp_server.py --selftest   # 协议握手自检，不联网不发
 
 注册（路径按本机实际）——**注意：WorkBuddy 5.12.3 实测只读插件化注册表
 （`enabledPlugins` / 连接器管理），`~/.workbuddy/mcp.json` 中自定义 server 不会被加载**
-（日志无 `custom-mcp:kindle-librarian`、无对应 Python 子进程）。旧版可直接编辑该文件：
+（日志无 `custom-mcp:wechat-kindle`、无对应 Python 子进程）。旧版可直接编辑该文件：
 
 ```json
-"kindle-librarian": {
-  "command": "python",
-  "args": ["<repo>/mcp_server.py"]
+"wechat-kindle": {
+  "command": "C:/Users/georgeslark/.workbuddy/binaries/python/versions/3.13.12/python.exe",
+  "args": ["C:/Code/Wideawake/projects/wechat-kindle/mcp_server.py"]
 }
 ```
 
@@ -145,7 +145,7 @@ Gutenberg 443 出口，投递还需 SMTP 465 出口。云端能力限制（是�
 
 - [`prompts/kindle-librarian-prompt.md`](prompts/kindle-librarian-prompt.md)：参数化任务提示词模板，
   无个人信息、无密钥，可入库可外发；含变量替换表、红线、四入口执行步骤、退出码处置矩阵与查询/推书/预检三种运行模式。
-- 含真实路径/邮箱的内部测试提示词不随本仓发布；任何提示词文件都不含授权码，密钥只走环境变量。
+- 含本机真实路径/邮箱的内部测试提示词放在 gitignored 的 `.scratch/`（不入库、不外发），授权码不落任何提示词文件。
 
 ## WorkBuddy 连接器市场上架准备（`marketplace/kindle-librarian/`）
 
@@ -188,13 +188,13 @@ Gutenberg 443 出口，投递还需 SMTP 465 出口。云端能力限制（是�
   EPUB 稳定直链构造 `/ebooks/{id}.epub.noimages`（HEAD 200 已验）；
   一级无作者字段，author 落 `Unknown`。
 - 内容范围：Gutenberg 仅公有领域（英文为主）；中文/版权书源未接入
-  （影子图书馆生态存在合规冲突，刻意不接入）。
+  （影子图书馆生态有合规冲突，见 docs/research/2026-12-06-ebook-kindle-industry-tools.md）。
 
 ## 状态与待办
 
 - [x] SMTP→Kindle 真实投递验证；EPUB 直推架构（三阶段，Calibre 可选）
 - [x] wx_uia UIA+OCR 适配器 + app 轮询编排，**67 测试三级门禁全绿**（离线 fake 为主）
-- [x] itchat 网页路线证死：账号侧被官方限制页拦截（网页版微信不可用），网页协议库路线放弃
+- [x] itchat 网页路线证死（官方限制页证据 `webwxnewloginpage_dump.html`）
 - [x] `--selftest` 真机通过（发送→2x OCR 精确回读）；客户端 4.2.1.9→4.2.1.11 自动升级后锚点不变
 - [x] **真机 E2E 通过**（`e2e_live.py`，2026-12-06）：sherlock holmes →
   Gutenberg 命中 → 311KB EPUB → SMTP 投递成功 → 微信 ✅ 回复，全自动无人工

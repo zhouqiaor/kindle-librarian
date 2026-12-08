@@ -2,6 +2,7 @@
 """wx_uia 适配器离线单测：Fake UIA 树 + 假 OCR TSV，不依赖真实微信客户端。"""
 import os
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -419,7 +420,7 @@ class LifecycleUia:
 
 class TestClientLifecycle(unittest.TestCase):
 
-    def _client(self, main, login, running, restorer=None):
+    def _client(self, main, login, running, restorer=None, exe_path=None):
         launched = []
 
         def fake_launcher(exe):
@@ -428,12 +429,16 @@ class TestClientLifecycle(unittest.TestCase):
             main._session = True
 
         self.launched = launched
+        kwargs = {}
+        if exe_path is not None:
+            kwargs["exe_path"] = exe_path
         return WeChatClient(
             LifecycleUia(main, login), settle_seconds=0,
             ocr_runner=lambda r: "",
             process_checker=lambda: running,
             launcher=fake_launcher,
-            tray_restorer=restorer or (lambda: True))
+            tray_restorer=restorer or (lambda: True),
+            **kwargs)
 
     def test_status_detects_all_four_states(self):
         # ready
@@ -451,10 +456,18 @@ class TestClientLifecycle(unittest.TestCase):
 
     def test_ensure_launches_when_stopped(self):
         main = _StateWindow(False)
-        c = self._client(main, _StateControl(False), running=False)
-        c.ensure_client(wait_seconds=10)
-        self.assertEqual(len(self.launched), 1)
-        self.assertEqual(c.client_status(), "ready")
+        # 注入真实存在的临时 exe 路径，避免依赖 Windows 上的微信默认安装路径
+        # （Linux/CI 上 os.path.exists(DEFAULT_WX_EXE) 必为假）
+        fd, dummy_exe = tempfile.mkstemp(prefix="fake-weixin-", suffix=".exe")
+        os.close(fd)
+        try:
+            c = self._client(main, _StateControl(False), running=False,
+                             exe_path=dummy_exe)
+            c.ensure_client(wait_seconds=10)
+            self.assertEqual(self.launched, [dummy_exe])
+            self.assertEqual(c.client_status(), "ready")
+        finally:
+            os.remove(dummy_exe)
 
     def test_ensure_restores_from_tray(self):
         main = _StateWindow(False)

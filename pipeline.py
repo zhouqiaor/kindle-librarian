@@ -18,9 +18,20 @@ from convert import ConvertError, convert_to_mobi
 from search import Book, fetch_book, first_downloadable, search_books
 from send import SendError, send_to_kindle
 
-logger = logging.getLogger("kindle-librarian.pipeline")
+logger = logging.getLogger("wechat-kindle.pipeline")
 
 STAGES = ("search", "download", "convert", "send", "done")
+
+
+def safe_book_name(book: Book) -> str:
+    """标题清洗为安全文件名；纯符号/空白标题清洗后为空时，回退 Gutenberg book id，
+    避免退化成 `.epub` 隐藏文件及同名书互相覆盖。"""
+    name = "".join(c for c in book.title
+                   if c.isalnum() or c in " ._-").strip()[:60]
+    if name:
+        return name
+    book_id = (book.meta or {}).get("id")
+    return "book-%s" % book_id if book_id is not None else "book-unknown"
 
 
 @dataclass
@@ -74,7 +85,7 @@ class BookPipeline:
                 % len(books), error="no_download_url")
 
         # 2. 下载
-        safe_name = "".join(c for c in target.title if c.isalnum() or c in " ._-")[:60]
+        safe_name = safe_book_name(target)
         epub_path = os.path.join(self.workdir, safe_name + ".epub")
         try:
             self.fetcher(target.download_url, epub_path)

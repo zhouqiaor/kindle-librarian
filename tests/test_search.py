@@ -153,6 +153,25 @@ class TestSearchMock(unittest.TestCase):
             if os.path.exists(dest):
                 os.remove(dest)
 
+    def test_fetch_book_enforces_size_cap_and_removes_partial(self):
+        class BigResponse(FakeResponse):
+            def iter_content(self, chunk_size=8192):
+                for _ in range(4):
+                    yield b"x" * 1024  # 共 4096 字节
+
+        session = FakeSession(BigResponse())
+        dest = os.path.join(os.path.dirname(__file__), "_tmp_cap.epub")
+        if os.path.exists(dest):
+            os.remove(dest)
+        try:
+            with self.assertRaises(SearchError):
+                fetch_book("https://x/big.epub", dest, session=session,
+                           max_bytes=2048)
+            self.assertFalse(os.path.exists(dest))  # 半成品已清理
+        finally:
+            if os.path.exists(dest):
+                os.remove(dest)
+
     def test_http_error_wrapped_as_search_error(self):
         session = FakeSession(FailingResponse())
         with self.assertRaises(SearchError):
