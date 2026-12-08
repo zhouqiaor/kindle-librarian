@@ -10,12 +10,11 @@ version = "0.1.0"
 description = "Zero-dependency Kindle librarian: search Gutenberg public-domain EPUBs, fetch and validate them, and deliver to a Kindle personal-doc mailbox over SMTP; includes an MCP stdio server."
 readme = "README.md"
 requires-python = ">=3.10"
-license = { text = "MIT" }
+license = "MIT"
 authors = [{ name = "kindle-librarian contributors" }]
 keywords = ["mcp", "kindle", "gutenberg", "epub", "workbuddy", "librarian"]
 classifiers = [
     "Programming Language :: Python :: 3",
-    "License :: OSI Approved :: MIT License",
     "Operating System :: OS Independent",
 ]
 # 零第三方依赖：仅标准库（urllib/smtplib/json/email），契合 uvx 一次性启动
@@ -27,3 +26,4 @@ kindle-librarian-mcp = "mcp_librarian_server:main"
 
 [tool.setuptools]
 py-modules = ["librarian", "mcp_librarian_server"]
+license-files = ["LICENSE"]
