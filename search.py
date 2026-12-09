@@ -10,6 +10,7 @@
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import urllib.parse
@@ -24,6 +25,21 @@ GUTENBERG_OPDS_URL = GUTENBERG_BASE + "/ebooks/search.opds/"
 OPENLIBRARY_URL = "https://openlibrary.org/search.json"
 # 与 workbuddy_cloud/librarian.py 的 MAX_BYTES 对齐：防止异常大文件撑爆磁盘/沙箱
 MAX_DOWNLOAD_BYTES = 40 * 1024 * 1024
+
+# 中文馆藏本地索引（tools/build_zh_index.py 构建，季度刷新）：
+# PG 在线 OPDS/HTML 搜索对 CJK 关键词硬 404，发现走索引、收购仍走官方直链
+_ZH_INDEX_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                              "gutenberg_zh_index.json")
+_zh_index_cache: dict | None = None
+_CJK_RE = re.compile(r"[一-鿿]")  # CJK 统一表意文字主区 U+4E00..U+9FFF
+
+DEFAULT_SOURCES = ("gutenberg", "open_library")
+CJK_SOURCES = ("gutenberg_zh", "gutenberg", "open_library")
+
+# 主站故障时的公开镜像（仅对 gutenberg.org EPUB 直链生效）
+PGLAF_MIRROR_BASE = "https://gutenberg.pglaf.org"
+ODU_MIRROR_BASE = "https://mirror.cs.odu.edu/gutenberg-epub"
+_GUTENBERG_EPUB_RE = re.compile(r"gutenberg\.org/ebooks/(\d+)\.epub")
 
 _ATOM_NS = {"atom": "http://www.w3.org/2005/Atom"}
 _BOOK_OPDS_RE = re.compile(r"/ebooks/(\d+)\.opds")
@@ -123,18 +139,79 @@ def search_open_library(query: str, limit: int = 5,
     return books
 
 
+def load_gutenberg_zh_index(index_path: str | None = None) -> dict:
+    """加载随仓中文索引（进程内缓存）。可注入 path 便于测试缺失场景。"""
+    global _zh_index_cache
+    if _zh_index_cache is not None and index_path is None:
+        return _zh_index_cache
+    path = index_path or _ZH_INDEX_PATH
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except OSError as exc:
+        raise SearchError("中文本地索引缺失或不可读: %s" % path) from exc
+    except json.JSONDecodeError as exc:
+        raise SearchError("中文本地索引解析失败: %s" % path) from exc
+    if index_path is None:
+        _zh_index_cache = data
+    return data
+
+
+def search_gutenberg_zh(query: str, limit: int = 5, session=None,
+                        timeout: int = 10, *, index: dict | None = None,
+                        index_path: str | None = None) -> list[Book]:
+    """检索随仓 Gutenberg 中文馆藏索引（纯本地，不发 HTTP）。
+
+    session/timeout 仅为与 _SOURCE_FUNCS 的统一签名对齐。
+    标题（繁体原名 + 简体别名）命中优先于仅作者命中，同档保持索引顺序（按 PG id）。
+    """
+    query = (query or "").strip().lower()
+    if not query:
+        raise SearchError("搜索关键词不能为空")
+    data = index if index is not None else load_gutenberg_zh_index(index_path)
+    title_hits: list[dict] = []
+    author_hits: list[dict] = []
+    for rec in data.get("books", []):
+        title_blob = ((rec.get("title") or "") + " "
+                      + (rec.get("title_simp") or "")).lower()
+        if query in title_blob:
+            title_hits.append(rec)
+        elif query in (rec.get("authors") or "").lower():
+            author_hits.append(rec)
+    books: list[Book] = []
+    for rec in (title_hits + author_hits)[:limit]:
+        gid = rec["id"]
+        books.append(Book(
+            title=rec["title"],
+            author=rec.get("authors") or "Unknown",
+            source="gutenberg_zh",
+            download_url=f"{GUTENBERG_BASE}/ebooks/{gid}.epub.noimages",
+            meta={"id": gid,
+                  "opds_url": f"{GUTENBERG_BASE}/ebooks/{gid}.opds",
+                  "language": "zh"},
+        ))
+    return books
+
+
 _SOURCE_FUNCS: dict[str, Callable] = {
     "gutenberg": search_gutenberg,
+    "gutenberg_zh": search_gutenberg_zh,
     "open_library": search_open_library,
 }
 
 
-def search_books(query: str, sources=("gutenberg", "open_library"),
+def search_books(query: str, sources=DEFAULT_SOURCES,
                  limit: int = 5, session=None, timeout: int = 10) -> list[Book]:
-    """按 sources 顺序聚合搜索；单源失败不阻断其他源。"""
+    """按 sources 顺序聚合搜索；单源失败不阻断其他源。
+
+    默认源元组下，含 CJK 字符的查询自动把 gutenberg_zh 本地索引插到最前；
+    调用方显式传入 sources 时完全尊重，不做改写。
+    """
     query = (query or "").strip()
     if not query:
         raise SearchError("搜索关键词不能为空")
+    if sources is DEFAULT_SOURCES and _CJK_RE.search(query):
+        sources = CJK_SOURCES
     results: list[Book] = []
     for source in sources:
         func = _SOURCE_FUNCS.get(source)
@@ -184,31 +261,59 @@ def resolve_epub_url(book: Book, session=None, timeout: int = 10) -> str:
     return noimages or epub_hrefs[0]
 
 
-def fetch_book(url: str, dest_path: str, session=None, timeout: int = 60,
-               max_bytes: int = MAX_DOWNLOAD_BYTES) -> str:
-    """下载 EPUB 到 dest_path，校验非空与大小上限，返回路径。"""
-    session = session or requests
+def mirror_candidates(url: str) -> list[str]:
+    """主站 EPUB 直链对应的公开镜像候选（按兜底顺序）；非 Gutenberg 链接返回空。
+
+    两镜像均已真机 HEAD 200 验证（#24264 三源 Content-Length 同为 1151583）：
+      - pglaf 扁平 cache 布局 /cache/epub/{id}/pg{id}.epub
+      - ODU 扁平书号目录 /gutenberg-epub/{id}/pg{id}.epub
+    """
+    m = _GUTENBERG_EPUB_RE.search(url or "")
+    if not m:
+        return []
+    gid = m.group(1)
+    return [
+        f"{PGLAF_MIRROR_BASE}/cache/epub/{gid}/pg{gid}.epub",
+        f"{ODU_MIRROR_BASE}/{gid}/pg{gid}.epub",
+    ]
+
+
+def _download_one(url: str, dest_path: str, session, timeout: int,
+                  max_bytes: int) -> None:
     try:
         resp = session.get(url, timeout=timeout, stream=True)
         resp.raise_for_status()
     except requests.RequestException as exc:
         raise SearchError("下载失败 %s: %r" % (url, exc)) from exc
     total = 0
-    try:
-        with open(dest_path, "wb") as f:
-            for chunk in resp.iter_content(chunk_size=65536):
-                if not chunk:
-                    continue
-                total += len(chunk)
-                if total > max_bytes:
-                    raise SearchError(
-                        "下载超过大小上限 %d 字节: %s" % (max_bytes, url))
-                f.write(chunk)
-    except SearchError:
-        # 超限不留半成品文件
-        if os.path.exists(dest_path):
-            os.remove(dest_path)
-        raise
+    with open(dest_path, "wb") as f:
+        for chunk in resp.iter_content(chunk_size=65536):
+            if not chunk:
+                continue
+            total += len(chunk)
+            if total > max_bytes:
+                raise SearchError(
+                    "下载超过大小上限 %d 字节: %s" % (max_bytes, url))
+            f.write(chunk)
     if os.path.getsize(dest_path) == 0:
         raise SearchError("下载产物为空: %s" % dest_path)
-    return dest_path
+
+
+def fetch_book(url: str, dest_path: str, session=None, timeout: int = 60,
+               max_bytes: int = MAX_DOWNLOAD_BYTES) -> str:
+    """下载 EPUB 到 dest_path，校验非空与大小上限，返回路径。
+
+    主站失败（连接错误/404/空文件/超限）时按 mirror_candidates 顺序兜底，
+    每次尝试前清理半成品；全部失败才抛最后一个 SearchError。
+    """
+    session = session or requests
+    last_exc: SearchError | None = None
+    for candidate in [url] + mirror_candidates(url):
+        try:
+            _download_one(candidate, dest_path, session, timeout, max_bytes)
+            return dest_path
+        except SearchError as exc:
+            last_exc = exc
+            if os.path.exists(dest_path):
+                os.remove(dest_path)  # 不留半成品，再试下一个候选
+    raise last_exc  # type: ignore[misc]

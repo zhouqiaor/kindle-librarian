@@ -16,6 +16,7 @@
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import smtplib
@@ -32,6 +33,7 @@ BASE = "https://www.gutenberg.org"
 SEARCH_URL = BASE + "/ebooks/search.opds/"
 ATOM = {"atom": "http://www.w3.org/2005/Atom"}
 BOOK_ID_RE = re.compile(r"/ebooks/(\d+)\.opds")
+CJK_RE = re.compile(r"[一-鿿]")  # CJK 统一表意文字主区 U+4E00..U+9FFF
 TIMEOUT = 20
 MAX_BYTES = 40 * 1024 * 1024  # 拒绝超大文件，避免云沙箱内存/流量失控
 
@@ -102,8 +104,43 @@ def http_get(url: str, params: dict | None = None,
     raise PushError("HTTP 请求失败 %s（%d 次）: %r" % (url, retries, last_exc))
 
 
+def load_zh_index() -> dict:
+    """加载随技能打包的中文馆藏索引（zh_index_data.py）。
+
+    数据模块缺失（旧版单文件部署）时抛 PushError，由调用方降级到 OPDS。
+    """
+    try:
+        from zh_index_data import INDEX_JSON
+    except ImportError as exc:
+        raise PushError("中文索引模块 zh_index_data 未随技能打包") from exc
+    return json.loads(INDEX_JSON)
+
+
+def search_zh(query: str) -> tuple[str, str] | None:
+    """本地中文索引命中返回 (title, epub_url)，无命中返回 None。"""
+    data = load_zh_index()
+    needle = query.strip().lower()
+    for rec in data.get("books", []):
+        title_blob = ((rec.get("title") or "") + " "
+                      + (rec.get("title_simp") or "")).lower()
+        if needle in title_blob or needle in (rec.get("authors") or "").lower():
+            return rec["title"], "%s/ebooks/%s.epub.noimages" % (BASE, rec["id"])
+    return None
+
+
 def search(query: str) -> tuple[str, str]:
-    """返回 (title, epub_url)。OPDS 两级目录的真实直链构造与本地已验证实现一致。"""
+    """返回 (title, epub_url)。OPDS 两级目录的真实直链构造与本地已验证实现一致。
+
+    CJK 查询先走随包中文索引（PG 在线搜索对中文硬 404）；索引缺失或无命中
+    时降级到 OPDS，保持单链路行为一致。
+    """
+    if CJK_RE.search(query):
+        try:
+            hit = search_zh(query)
+        except PushError:
+            hit = None  # 索引未打包，降级 OPDS（线上大概率无结果，但链路一致）
+        if hit is not None:
+            return hit
     xml_bytes = http_get(SEARCH_URL, {"query": query},
                          accept="application/atom+xml")
     try:

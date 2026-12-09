@@ -39,7 +39,7 @@ Calibre 转换降级为可选能力（`BookPipeline(convert_book=True)`），默
 | 文件 | 职责 |
 |---|---|
 | `config.py` | 环境变量/`.env` 加载、Calibre 路径探测 |
-| `search.py` | Gutenberg 两级 OPDS 解析、二级 acquisition 链接校验（`resolve_epub_url`，失败回退约定直链）、Open Library、EPUB 流式下载（40MB 上限，超限删半成品） |
+| `search.py` | Gutenberg 两级 OPDS 解析、二级 acquisition 链接校验（`resolve_epub_url`，失败回退约定直链）、Open Library、**中文本地索引检索 `search_gutenberg_zh` + CJK 自动路由**、EPUB 流式下载（40MB 上限，超限删半成品；主站故障按 pglaf/ODU 镜像顺序兜底） |
 | `convert.py` | 可选：Calibre epub→mobi（默认链路不调用） |
 | `send.py` | 邮件构造与 SMTP 投递（EPUB MIME 归一 `application/epub+zip`，主题前缀可配置） |
 | `pipeline.py` | 三/四阶段编排、失败隔离、send 失败保留附件可重试、自建临时目录用完即清（注入的 workdir 归调用方，绝不删除） |
@@ -50,10 +50,11 @@ Calibre 转换降级为可选能力（`BookPipeline(convert_book=True)`），默
 | `receiver_email.py` | 入口②通道：IMAP 轮询 UNSEEN、网易 ID 握手、发件人白名单、采纳才标已读、SMTP 回执 |
 | `email_runner.py` | 入口②运行器：IMAP 轮询→流水线→回执循环，通道异常不杀进程 |
 | `mcp_server.py` | 入口③：零依赖 stdio MCP 服务器，工具 `deliver_book_to_kindle(query)`，延迟加载 `.env` |
-| `workbuddy_cloud/` | 入口④：云端 Skill 包（`SKILL.md` + `librarian.py` + `mcp_librarian_server.py`），单文件仅标准库、无微信无本机依赖、密钥走 secrets；CLI 支持 `--search-only` 只查不发，MCP 暴露 `search_books` / `deliver_book_to_kindle` 双工具 |
+| `workbuddy_cloud/` | 入口④：云端 Skill 包（`SKILL.md` + `librarian.py` + `mcp_librarian_server.py` + `zh_index_data.py` 中文索引数据模块），仅标准库零第三方依赖、无微信无本机依赖、密钥走 secrets；CLI 支持 `--search-only` 只查不发，CJK 查询自动走随包索引，MCP 暴露 `search_books` / `deliver_book_to_kindle` 双工具 |
+| `tools/build_zh_index.py` | 构建期工具：从 `pg_catalog.csv.gz`（或 Gutendex 分页）离线生成中文馆藏索引，zhconv 仅构建期可选依赖，运行期零依赖；产物 `gutenberg_zh_index.json` + `workbuddy_cloud/zh_index_data.py`，建议季度刷新 |
 | `e2e_live.py` | 真机 E2E 驱动：注入书名→全链路→校验微信回复（150s 超时） |
 
-## 测试门禁（三级，当前 150 通过 / 4 跳过，共 154 测试全绿）
+## 测试门禁（三级，当前 177 通过 / 4 跳过，共 181 测试全绿）
 
 ```bash
 # 1. 默认：纯 mock，零网络零外部依赖
@@ -191,8 +192,21 @@ Gutenberg 443 出口，投递还需 SMTP 465 出口。云端能力限制（是�
   `rel="http://opds-spec.org/acquisition"` 条目中核验真实 EPUB 链接（优先 noimages），
   网络/解析故障静默回退约定直链，离线 mock 与旧行为不受影响；
   一级无作者字段，author 落 `Unknown`。
-- 内容范围：Gutenberg 仅公有领域（英文为主）；中文/版权书源未接入
-  （影子图书馆生态有合规冲突，见 docs/research/2026-12-06-ebook-kindle-industry-tools.md）。
+- 中文馆藏（2026-12-09 接入）：Gutenberg 在线 OPDS/HTML 搜索对 CJK 关键词硬 404、
+  `l1` 语言参数被静默忽略，因此中文「发现」走**随包本地索引**、「收购」仍走官方直链，
+  运行期零新增依赖。索引来自官方 `pg_catalog.csv.gz`，过滤 `Type=Text` 且语言含 zh，
+  当前 **443 本**（Gutendex 口径 444，差额 1 本为 #20968 有声书 Sound 类型、无 EPUB，
+  已正确排除）；构建期 zhconv 生成简体别名，繁简标题与作者均可命中。
+  含 CJK 字符的查询自动把 `gutenberg_zh` 插到源序最前，显式传 `sources` 不被改写。
+  刷新方式：`python tools/build_zh_index.py --source catalog`（Gutendex 仅作 `--source gutendex` 备用，
+  实测间歇 403/超时）。
+- 镜像故障转移：主站 EPUB 直链失败时按序兜底
+  `gutenberg.pglaf.org/cache/epub/{id}/pg{id}.epub` →
+  `mirror.cs.odu.edu/gutenberg-epub/{id}/pg{id}.epub`，
+  两镜像真机 HEAD 200、与主站三源字节数一致（#24264 = 1,151,583）；非 Gutenberg 链接不生成候选。
+- 内容红线：仅公有领域书源；ctext（Turnstile + ToS 禁爬）、微信读书/豆瓣/京东/得到
+  （版权/robots/DRM）、Standard Ebooks/Feedbooks（付费墙/403）、影子图书馆均不接入
+  （影子图书馆生态的合规冲突另见既有调研笔记）。
 
 ## 状态与待办
 
@@ -220,6 +234,9 @@ Gutenberg 443 出口，投递还需 SMTP 465 出口。云端能力限制（是�
   不用 skipIf 保覆盖）；自建临时目录全路径清理（send 失败保留附件可重试，
   注入 workdir 绝不删除）、二级 OPDS acquisition 链接核验、主题前缀
   `KINDLE_EMAIL_SUBJECT_PREFIX` 去微信化；门禁增至 154 测试（150 通过 / 4 跳过）
+- [x] 中文书源接入（2026-12-09）：本地索引方案（443 本 Text，繁简双命中）+ CJK 自动路由 +
+  双镜像故障转移（真机 200 验证）；云端包 0.2.0 内嵌 `zh_index_data.py`，干净 venv 安装冒烟通过；
+  门禁增至 181 测试（177 通过 / 4 跳过），`--search-only "红楼梦"/"論語"` 实测命中
 - [ ] 云端 Skill 上传到 WorkBuddy 云端会话验证（脚本执行体已本地真机推书验证通过）
 - [ ] 市场上架：PyPI 发包 + 连接器提交（骨架在 `marketplace/kindle-librarian/`，清单见 PUBLISHING.md）
 - [ ] 最终人工确认：手机端给文件传输助手发书名（左侧入站气泡路径，与注入测试同构）

@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "kindle-librarian"
-version = "0.1.0"
+version = "0.2.0"
 description = "Zero-dependency Kindle librarian: search Gutenberg public-domain EPUBs, fetch and validate them, and deliver to a Kindle personal-doc mailbox over SMTP; includes an MCP stdio server."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -25,5 +25,5 @@ kindle-librarian = "librarian:cli_main"
 kindle-librarian-mcp = "mcp_librarian_server:main"
 
 [tool.setuptools]
-py-modules = ["librarian", "mcp_librarian_server"]
+py-modules = ["librarian", "mcp_librarian_server", "zh_index_data"]
 license-files = ["LICENSE"]

@@ -1,13 +1,16 @@
 # -*- coding: utf-8 -*-
+import json
 import os
 import sys
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import requests
 from search import (SearchError, fetch_book, first_downloadable,
-                    resolve_epub_url, search_books, search_gutenberg,
+                    mirror_candidates, resolve_epub_url, search_books,
+                    search_gutenberg, search_gutenberg_zh,
                     search_open_library)
 from search import Book, GUTENBERG_BASE
 
@@ -243,6 +246,182 @@ class TestResolveEpubUrl(unittest.TestCase):
         book = self._book()
         self.assertEqual(resolve_epub_url(book, session=session),
                          book.download_url)
+
+
+FAKE_ZH_INDEX = {
+    "version": 1,
+    "count": 3,
+    "books": [
+        {"id": 24264, "title": "紅樓夢", "title_simp": "红楼梦",
+         "authors": "曹雪芹"},
+        {"id": 13385, "title": "論語", "title_simp": "论语",
+         "authors": "孔子"},
+        {"id": 20000, "title": "魯迅短篇集", "title_simp": "鲁迅短篇集",
+         "authors": "魯迅"},
+    ],
+}
+
+
+class TestGutenbergZh(unittest.TestCase):
+    """中文本地索引检索：纯离线，索引数据可注入。"""
+
+    def test_simplified_query_matches_simp_alias(self):
+        books = search_gutenberg_zh("红楼梦", index=FAKE_ZH_INDEX)
+        self.assertEqual(len(books), 1)
+        book = books[0]
+        self.assertEqual(book.source, "gutenberg_zh")
+        self.assertEqual(book.title, "紅樓夢")  # 展示仍用繁体原名
+        self.assertEqual(book.author, "曹雪芹")
+        self.assertEqual(book.meta["language"], "zh")
+        self.assertEqual(book.meta["id"], 24264)
+        self.assertEqual(book.download_url,
+                         "https://www.gutenberg.org/ebooks/24264.epub.noimages")
+        self.assertEqual(book.meta["opds_url"],
+                         "https://www.gutenberg.org/ebooks/24264.opds")
+
+    def test_traditional_query_matches_original_title(self):
+        books = search_gutenberg_zh("論語", index=FAKE_ZH_INDEX)
+        self.assertEqual([b.meta["id"] for b in books], [13385])
+
+    def test_author_match_returns_book(self):
+        books = search_gutenberg_zh("曹雪芹", index=FAKE_ZH_INDEX)
+        self.assertEqual(books[0].meta["id"], 24264)
+
+    def test_title_hit_ranks_before_author_only_hit(self):
+        # 「魯迅」既是 #20000 标题也是作者；另造一本作者含魯迅但标题不含的记录
+        index = json.loads(json.dumps(FAKE_ZH_INDEX))
+        index["books"].append(
+            {"id": 20001, "title": "雜文合集", "title_simp": "杂文合集",
+             "authors": "魯迅"})
+        books = search_gutenberg_zh("魯迅", index=index)
+        self.assertEqual(books[0].meta["id"], 20000)  # 标题命中优先
+        self.assertEqual(books[-1].meta["id"], 20001)
+
+    def test_no_match_returns_empty_list(self):
+        self.assertEqual(search_gutenberg_zh("西游记", index=FAKE_ZH_INDEX), [])
+
+    def test_limit_enforced(self):
+        index = json.loads(json.dumps(FAKE_ZH_INDEX))
+        index["books"].append(
+            {"id": 20002, "title": "魯迅書信", "title_simp": "鲁迅书信",
+             "authors": "魯迅"})
+        books = search_gutenberg_zh("魯", limit=1, index=index)
+        self.assertEqual(len(books), 1)
+
+    def test_missing_index_file_raises_search_error(self):
+        with self.assertRaises(SearchError):
+            search_gutenberg_zh("红楼梦",
+                                index_path=os.path.join(os.path.dirname(__file__),
+                                                        "_no_such_zh.json"))
+
+    def test_packaged_index_present_and_well_formed(self):
+        """打包门禁：随仓索引存在、计数自洽、每条记录字段齐全。"""
+        path = os.path.join(os.path.dirname(os.path.dirname(
+            os.path.abspath(__file__))), "gutenberg_zh_index.json")
+        if not os.path.exists(path):
+            self.skipTest("索引尚未构建：python tools/build_zh_index.py")
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        self.assertGreater(data["count"], 0)
+        self.assertEqual(data["count"], len(data["books"]))
+        for rec in data["books"]:
+            self.assertIsInstance(rec["id"], int)
+            self.assertTrue(rec["title"])
+            self.assertIn("authors", rec)
+
+
+class TestCjkRouting(unittest.TestCase):
+    """search_books 的 CJK 自动路由：显式 sources 不受影响。"""
+
+    def _fakes(self, calls):
+        def make(name):
+            def func(query, limit=5, session=None, timeout=10):
+                calls.append(name)
+                if name == "gutenberg_zh":
+                    return [Book("Z", "A", "gutenberg_zh", "https://z/x.epub")]
+                return []
+            return func
+        return {k: make(k) for k in ("gutenberg_zh", "gutenberg",
+                                     "open_library")}
+
+    def test_cjk_query_routes_zh_first(self):
+        calls = []
+        with mock.patch.dict("search._SOURCE_FUNCS", self._fakes(calls),
+                             clear=True):
+            books = search_books("红楼梦")
+        self.assertEqual(calls[0], "gutenberg_zh")
+        self.assertEqual(books[0].source, "gutenberg_zh")
+
+    def test_non_cjk_keeps_default_sources(self):
+        calls = []
+        with mock.patch.dict("search._SOURCE_FUNCS", self._fakes(calls),
+                             clear=True):
+            search_books("sherlock holmes")
+        self.assertNotIn("gutenberg_zh", calls)
+        self.assertEqual(calls, ["gutenberg", "open_library"])
+
+    def test_explicit_sources_never_rewritten(self):
+        calls = []
+        with mock.patch.dict("search._SOURCE_FUNCS", self._fakes(calls),
+                             clear=True):
+            search_books("红楼梦", sources=("gutenberg",))
+        self.assertEqual(calls, ["gutenberg"])
+
+
+class TestMirrorFailover(unittest.TestCase):
+    PRIMARY = "https://www.gutenberg.org/ebooks/24264.epub.noimages"
+
+    def test_mirror_candidates_for_gutenberg_url(self):
+        urls = mirror_candidates(self.PRIMARY)
+        self.assertEqual(urls[0],
+                         "https://gutenberg.pglaf.org/cache/epub/24264/pg24264.epub")
+        # ODU 镜像为扁平书号目录（真机 HEAD 200 验证，非数字分节布局）
+        self.assertEqual(
+            urls[1],
+            "https://mirror.cs.odu.edu/gutenberg-epub/24264/pg24264.epub")
+
+    def test_non_gutenberg_url_has_no_mirrors(self):
+        self.assertEqual(mirror_candidates("https://example.com/a.epub"), [])
+
+    def test_fetch_fails_over_to_pglaf_mirror(self):
+        class MirrorSession:
+            def __init__(self):
+                self.tried = []
+
+            def get(self, url, timeout=None, stream=False):
+                self.tried.append(url)
+                if "gutenberg.org/ebooks" in url:
+                    raise requests.ConnectionError("connection reset")
+                return FakeResponse()  # 镜像返回合法 EPUB 字节流
+
+        session = MirrorSession()
+        dest = os.path.join(os.path.dirname(__file__), "_tmp_mirror.epub")
+        if os.path.exists(dest):
+            os.remove(dest)
+        try:
+            path = fetch_book(self.PRIMARY, dest, session=session)
+            self.assertTrue(os.path.exists(path))
+            self.assertGreater(os.path.getsize(path), 0)
+            self.assertIn("pglaf.org", session.tried[1])
+        finally:
+            if os.path.exists(dest):
+                os.remove(dest)
+
+    def test_all_urls_failing_raises_and_removes_partial(self):
+        class DeadSession:
+            def get(self, url, timeout=None, stream=False):
+                raise requests.HTTPError("500 boom")
+
+        dest = os.path.join(os.path.dirname(__file__), "_tmp_dead.epub")
+        if os.path.exists(dest):
+            os.remove(dest)
+        try:
+            with self.assertRaises(SearchError):
+                fetch_book(self.PRIMARY, dest, session=DeadSession())
+            self.assertFalse(os.path.exists(dest))
+        finally:
+            if os.path.exists(dest):
+                os.remove(dest)
 
 
 @unittest.skipUnless(os.environ.get("RUN_LIVE_TESTS") == "1",

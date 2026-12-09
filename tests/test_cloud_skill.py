@@ -126,6 +126,72 @@ class TestCloudHelpers(unittest.TestCase):
                     cloud.deliver("u", "p", "a", "h", 465, "T", path)
 
 
+FAKE_ZH = {"books": [
+    {"id": 24264, "title": "紅樓夢", "title_simp": "红楼梦",
+     "authors": "曹雪芹"},
+    {"id": 13385, "title": "論語", "title_simp": "论语",
+     "authors": "孔子"},
+]}
+
+
+class TestCloudZhSearch(unittest.TestCase):
+
+    def test_cjk_query_uses_local_index_without_http(self):
+        with mock.patch.object(cloud, "load_zh_index",
+                               return_value=FAKE_ZH) as load, \
+             mock.patch.object(cloud, "http_get") as get:
+            title, url = cloud.search("红楼梦")
+        self.assertEqual(title, "紅樓夢")
+        self.assertEqual(url,
+                         "https://www.gutenberg.org/ebooks/24264.epub.noimages")
+        load.assert_called_once()
+        get.assert_not_called()
+
+    def test_traditional_query_and_author_match(self):
+        with mock.patch.object(cloud, "load_zh_index",
+                               return_value=FAKE_ZH):
+            self.assertEqual(cloud.search("論語")[1],
+                             "https://www.gutenberg.org/ebooks/13385.epub.noimages")
+            self.assertEqual(cloud.search("曹雪芹")[0], "紅樓夢")
+
+    def test_cjk_no_match_falls_back_to_opds(self):
+        with mock.patch.object(cloud, "load_zh_index",
+                               return_value={"books": []}), \
+             mock.patch.object(cloud, "http_get",
+                               return_value=FEED) as get:
+            title, url = cloud.search("西游记")
+        self.assertEqual(title, "Sherlock Holmes")
+        get.assert_called_once()
+
+    def test_missing_index_module_degrades_to_opds(self):
+        with mock.patch.object(
+                cloud, "load_zh_index",
+                side_effect=cloud.PushError("中文索引模块 zh_index_data 未随技能打包")), \
+             mock.patch.object(cloud, "http_get", return_value=FEED) as get:
+            title, _ = cloud.search("红楼梦")
+        self.assertEqual(title, "Sherlock Holmes")
+        get.assert_called_once()
+
+    def test_english_query_never_touches_index(self):
+        with mock.patch.object(cloud, "load_zh_index") as load, \
+             mock.patch.object(cloud, "http_get", return_value=FEED):
+            cloud.search("sherlock")
+        load.assert_not_called()
+
+    def test_packaged_zh_data_module_importable(self):
+        """打包门禁：zh_index_data.py 随 workbuddy_cloud 发布且可解析。"""
+        try:
+            data = cloud.load_zh_index()
+        except cloud.PushError as exc:
+            self.skipTest("zh_index_data 未生成: %s" % exc)
+        self.assertGreater(data["count"], 0)
+        self.assertEqual(data["count"], len(data["books"]))
+        with mock.patch.object(cloud, "load_zh_index", return_value=data):
+            title, url = cloud.search("紅樓夢")
+        self.assertEqual(title, "紅樓夢")
+        self.assertTrue(url.endswith("/24264.epub.noimages"))
+
+
 class TestCloudMain(unittest.TestCase):
 
     def test_check_reports_missing_without_echo(self):
