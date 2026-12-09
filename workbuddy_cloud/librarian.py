@@ -33,7 +33,13 @@ BASE = "https://www.gutenberg.org"
 SEARCH_URL = BASE + "/ebooks/search.opds/"
 ATOM = {"atom": "http://www.w3.org/2005/Atom"}
 BOOK_ID_RE = re.compile(r"/ebooks/(\d+)\.opds")
+GUTENBERG_EPUB_RE = re.compile(r"gutenberg\.org/ebooks/(\d+)\.epub")
 CJK_RE = re.compile(r"[一-鿿]")  # CJK 统一表意文字主区 U+4E00..U+9FFF
+# 主站故障时的公开镜像（与桌面端 search.mirror_candidates 同序，真机 HEAD 200 验证）
+MIRROR_BASES = (
+    "https://gutenberg.pglaf.org/cache/epub/{gid}/pg{gid}.epub",
+    "https://mirror.cs.odu.edu/gutenberg-epub/{gid}/pg{gid}.epub",
+)
 TIMEOUT = 20
 MAX_BYTES = 40 * 1024 * 1024  # 拒绝超大文件，避免云沙箱内存/流量失控
 
@@ -163,12 +169,31 @@ def search(query: str) -> tuple[str, str]:
     raise PushError("Gutenberg 未找到可下载的公版书（建议换英文书名重试）")
 
 
+def mirror_candidates(epub_url: str) -> list[str]:
+    """主站 EPUB 直链的镜像候选（扁平布局，真机 200 验证）；非 Gutenberg 链接返回空。"""
+    m = GUTENBERG_EPUB_RE.search(epub_url or "")
+    if not m:
+        return []
+    gid = m.group(1)
+    return [tpl.format(gid=gid) for tpl in MIRROR_BASES]
+
+
 def download(epub_url: str, dest: str) -> None:
-    data = http_get(epub_url, accept="application/epub+zip")
-    if len(data) < 1024 or not data.startswith(b"PK"):
-        raise PushError("下载内容不是合法 EPUB（zip 头校验失败）")
-    with open(dest, "wb") as f:
-        f.write(data)
+    """主站失败（网络/404/非 zip）按镜像顺序兜底；全部失败抛最后一个错误。"""
+    last_exc: PushError | None = None
+    for url in [epub_url] + mirror_candidates(epub_url):
+        try:
+            data = http_get(url, accept="application/epub+zip")
+        except PushError as exc:  # http_get 已做同址退避重试，这里换镜像
+            last_exc = exc
+            continue
+        if len(data) < 1024 or not data.startswith(b"PK"):
+            last_exc = PushError("下载内容不是合法 EPUB（zip 头校验失败）: %s" % url)
+            continue
+        with open(dest, "wb") as f:
+            f.write(data)
+        return
+    raise last_exc if last_exc else PushError("下载失败: %s" % epub_url)
 
 
 def build_message(user: str, address: str, title: str, path: str) -> EmailMessage:

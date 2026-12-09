@@ -54,7 +54,7 @@ Calibre 转换降级为可选能力（`BookPipeline(convert_book=True)`），默
 | `tools/build_zh_index.py` | 构建期工具：从 `pg_catalog.csv.gz`（或 Gutendex 分页）离线生成中文馆藏索引，zhconv 仅构建期可选依赖，运行期零依赖；产物 `gutenberg_zh_index.json` + `workbuddy_cloud/zh_index_data.py`，建议季度刷新 |
 | `e2e_live.py` | 真机 E2E 驱动：注入书名→全链路→校验微信回复（150s 超时） |
 
-## 测试门禁（三级，当前 177 通过 / 4 跳过，共 181 测试全绿）
+## 测试门禁（三级，当前 180 通过 / 8 跳过，共 188 测试全绿；`RUN_LIVE_TESTS=1` 联网门 186 通过 / 2 跳过，2026-12-09 实跑通过）
 
 ```bash
 # 1. 默认：纯 mock，零网络零外部依赖
@@ -204,6 +204,8 @@ Gutenberg 443 出口，投递还需 SMTP 465 出口。云端能力限制（是�
   `gutenberg.pglaf.org/cache/epub/{id}/pg{id}.epub` →
   `mirror.cs.odu.edu/gutenberg-epub/{id}/pg{id}.epub`，
   两镜像真机 HEAD 200、与主站三源字节数一致（#24264 = 1,151,583）；非 Gutenberg 链接不生成候选。
+  桌面端 `fetch_book` 与云端 `librarian.download` 同序兜底（云端先经 http_get 同址退避重试再换镜像），
+  联网测试含主站故障注入与真实镜像下载（`TestGutenbergZhLive` / `TestCloudZhLive`，默认跳过）。
 - 内容红线：仅公有领域书源；ctext（Turnstile + ToS 禁爬）、微信读书/豆瓣/京东/得到
   （版权/robots/DRM）、Standard Ebooks/Feedbooks（付费墙/403）、影子图书馆均不接入
   （影子图书馆生态的合规冲突另见既有调研笔记）。
@@ -235,8 +237,9 @@ Gutenberg 443 出口，投递还需 SMTP 465 出口。云端能力限制（是�
   注入 workdir 绝不删除）、二级 OPDS acquisition 链接核验、主题前缀
   `KINDLE_EMAIL_SUBJECT_PREFIX` 去微信化；门禁增至 154 测试（150 通过 / 4 跳过）
 - [x] 中文书源接入（2026-12-09）：本地索引方案（443 本 Text，繁简双命中）+ CJK 自动路由 +
-  双镜像故障转移（真机 200 验证）；云端包 0.2.0 内嵌 `zh_index_data.py`，干净 venv 安装冒烟通过；
-  门禁增至 181 测试（177 通过 / 4 跳过），`--search-only "红楼梦"/"論語"` 实测命中
+  双镜像故障转移（真机 200 验证，桌面端与云端同序兜底）；云端包 0.2.0 内嵌 `zh_index_data.py`，干净 venv 安装冒烟通过；
+  门禁 188 测试（默认 180 通过 / 8 联网跳过；`RUN_LIVE_TESTS=1` 实跑 186 通过 / 2 集成跳过），
+  `--search-only "红楼梦"/"論語"` 实测命中，故障注入下 pglaf 兜底下载字节数与主站一致
 - [ ] 云端 Skill 上传到 WorkBuddy 云端会话验证（脚本执行体已本地真机推书验证通过）
 - [ ] 市场上架：PyPI 发包 + 连接器提交（骨架在 `marketplace/kindle-librarian/`，清单见 PUBLISHING.md）
 - [ ] 最终人工确认：手机端给文件传输助手发书名（左侧入站气泡路径，与注入测试同构）

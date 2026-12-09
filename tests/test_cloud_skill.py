@@ -101,6 +101,43 @@ class TestCloudHelpers(unittest.TestCase):
                 with self.assertRaises(cloud.PushError):
                     cloud.download("http://x", os.path.join(d, "bad.epub"))
 
+    def test_mirror_candidates_only_for_gutenberg(self):
+        urls = cloud.mirror_candidates(
+            "https://www.gutenberg.org/ebooks/24264.epub.noimages")
+        self.assertEqual(urls, [
+            "https://gutenberg.pglaf.org/cache/epub/24264/pg24264.epub",
+            "https://mirror.cs.odu.edu/gutenberg-epub/24264/pg24264.epub",
+        ])
+        self.assertEqual(cloud.mirror_candidates("https://example.com/a.epub"), [])
+
+    def test_download_fails_over_to_pglaf_mirror(self):
+        calls = []
+
+        def fake_get(url, **kwargs):
+            calls.append(url)
+            if "gutenberg.org/ebooks" in url:
+                raise cloud.PushError("主站连接重置")
+            return EPUB
+
+        with mock.patch.object(cloud, "http_get", side_effect=fake_get):
+            with tempfile.TemporaryDirectory() as d:
+                path = os.path.join(d, "book.epub")
+                cloud.download(
+                    "https://www.gutenberg.org/ebooks/24264.epub.noimages", path)
+                self.assertEqual(open(path, "rb").read(), EPUB)
+        self.assertIn("pglaf.org", calls[1])
+
+    def test_download_all_candidates_fail_raises(self):
+        with mock.patch.object(
+                cloud, "http_get",
+                side_effect=cloud.PushError("500 boom")) as get:
+            with tempfile.TemporaryDirectory() as d:
+                with self.assertRaises(cloud.PushError):
+                    cloud.download(
+                        "https://www.gutenberg.org/ebooks/24264.epub.noimages",
+                        os.path.join(d, "x.epub"))
+        self.assertEqual(get.call_count, 3)  # 主站 + 两镜像
+
     def test_build_message_attachment_mime(self):
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "book.epub")
@@ -287,6 +324,23 @@ class TestCloudMain(unittest.TestCase):
              mock.patch("sys.stdout", new_callable=io.StringIO) as out:
             self.assertEqual(cloud.main(["--search-only", "nothing"]), 3)
         self.assertIn("❌", out.getvalue())
+
+
+@unittest.skipUnless(os.environ.get("RUN_LIVE_TESTS") == "1",
+                     "联网测试，默认跳过；设 RUN_LIVE_TESTS=1 开启")
+class TestCloudZhLive(unittest.TestCase):
+    """云端执行体在线链路：CJK 索引命中 → http_get 真实下载（含镜像兜底）→ PK 校验。"""
+
+    def test_live_cjk_search_and_download(self):
+        title, url = cloud.search("红楼梦")
+        self.assertTrue(title)
+        self.assertTrue(url.endswith(".epub.noimages"))
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "book.epub")
+            cloud.download(url, path)
+            self.assertGreater(os.path.getsize(path), 10 * 1024)
+            with open(path, "rb") as f:
+                self.assertEqual(f.read(2), b"PK")
 
 
 if __name__ == "__main__":

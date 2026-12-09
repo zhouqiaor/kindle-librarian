@@ -2,6 +2,7 @@
 import json
 import os
 import sys
+import tempfile
 import unittest
 from unittest import mock
 
@@ -455,6 +456,55 @@ class TestSearchLive(unittest.TestCase):
             self.fail("Open Library 连续 3 次不可用: %r" % last_exc)
         self.assertTrue(books)
         self.assertEqual(books[0].source, "open_library")
+
+
+@unittest.skipUnless(os.environ.get("RUN_LIVE_TESTS") == "1",
+                     "联网测试，默认跳过；设 RUN_LIVE_TESTS=1 开启")
+class TestGutenbergZhLive(unittest.TestCase):
+    """中文源在线链路：本地索引命中 → 主站/镜像真实收购 → zip 头校验。"""
+
+    def test_live_zh_index_hit_downloads_real_epub(self):
+        books = search_gutenberg_zh("红楼梦", limit=3)
+        self.assertTrue(books)
+        book = books[0]
+        self.assertEqual(book.source, "gutenberg_zh")
+        self.assertEqual(book.meta["language"], "zh")
+        with tempfile.TemporaryDirectory() as d:
+            dest = os.path.join(d, "zh.epub")
+            # 主站间歇 000 时 fetch_book 内部自动转 pglaf/ODU 镜像
+            fetch_book(book.download_url, dest, timeout=30)
+            with open(dest, "rb") as f:
+                head = f.read(4)
+            size = os.path.getsize(dest)
+        self.assertEqual(head[:2], b"PK")
+        self.assertGreater(size, 10 * 1024)
+
+    def test_live_cjk_routing_orders_zh_first_and_url_live(self):
+        books = search_books("論語", limit=5, timeout=20)
+        self.assertTrue(books)
+        self.assertEqual(books[0].source, "gutenberg_zh")
+        resp = requests.get(books[0].download_url, timeout=30, stream=True)
+        try:
+            self.assertEqual(resp.status_code, 200)
+            self.assertEqual(resp.raw.read(4)[:2], b"PK")
+        finally:
+            resp.close()
+
+    def test_live_mirrors_serve_identical_content_length(self):
+        candidates = mirror_candidates(
+            "https://www.gutenberg.org/ebooks/24264.epub.noimages")
+        self.assertEqual(len(candidates), 2)
+        lengths = []
+        for url in candidates:
+            resp = requests.get(url, timeout=30, stream=True)
+            try:
+                self.assertEqual(resp.status_code, 200)
+                lengths.append(int(resp.headers["Content-Length"]))
+            finally:
+                resp.close()
+        # 两镜像互为字节级佐证；与主站历史核验值同量级（>1MB）
+        self.assertEqual(lengths[0], lengths[1])
+        self.assertGreater(lengths[0], 1_000_000)
 
 
 if __name__ == "__main__":
