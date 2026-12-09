@@ -32,7 +32,8 @@ kindle-librarian/
 ├── SKILL.md          # 必须：YAML frontmatter + Markdown
 ├── scripts/
 │   ├── librarian.py
-│   └── mcp_librarian_server.py
+│   ├── mcp_librarian_server.py
+│   └── zh_index_data.py   # 中文公版书索引（443 本，2026-12-09 起随包，缺一中文降级）
 └── references/       # 可选
 ```
 
@@ -46,7 +47,9 @@ SKILL.md frontmatter 必填：`name` / `display_name` / `display_name_en` /
 - [ ] 清洗本机绝对路径与 `~/.workbuddy` 路径，改相对调用 `python scripts/librarian.py`
 - [ ] 正文不含任何真实凭据/邮箱（静态扫描测试持续兜底）
 - [ ] zip 根目录即 skill 目录，不套外层文件夹
-- [ ] 云端会话实测：Python 3 可用、Gutenberg 443 与 SMTP 465 出站放行、secrets 注入成功
+- [ ] `zh_index_data.py` 与 `librarian.py` 同目录打包（中文查询的本地索引，缺失只降级不报错）
+- [ ] 云端会话实测：Python 3 可用、Gutenberg 443 与 SMTP 465 出站放行、secrets 注入成功；
+  白名单建议同时放行镜像 `gutenberg.pglaf.org`、`mirror.cs.odu.edu`（主站故障自动兜底）
 
 ## 3. 路径 B：连接器市场材料清单
 
@@ -68,7 +71,9 @@ kindle-librarian/
   `minWorkbuddyVersion: "4.23.0"`（token+token-schema 全套特性的最低版本）
 - [ ] **图标缺失**：icon.svg 优先，市场缓存按 id 命名（531 个图标，png/svg 混合）
 - [ ] **PyPI 未发布**：本仓 `workbuddy_cloud/` 已可 `python -m build`，
-  sdist/wheel 实测通过、干净 venv 安装通过、LICENSE 随包（PEP 639）；
+  0.2.0 sdist/wheel 实测通过、干净 venv 安装通过、LICENSE 随包（PEP 639），
+  wheel 含三模块 `librarian` / `mcp_librarian_server` / `zh_index_data`，
+  venv 内 `kindle-librarian --search-only "红楼梦"` 实测命中；
   剩余为账号动作：PyPI 注册 + API token + `twine upload dist/*`
 - [ ] 用真实凭据验证 MCP Server 连接与工具调用（审核清单强制项；本机真机推书已 PASS，提交前再取证一次）
 - [ ] 审核通过后转「待发布」，需手动点发布才上架；更新改文件并递增 version 重新提审
